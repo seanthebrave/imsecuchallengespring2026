@@ -1,0 +1,22 @@
+# Data
+data/
+*.jpg
+*.png
+*.jpeg
+
+# Checkpoints
+checkpoints/*.pth
+checkpoints/*.pt
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.ipynb_checkpoints/
+
+# System
+.DS_Store
+*.log
+
+# Submissions
+submissions/*.csv
