@@ -9,6 +9,8 @@ import torch
 import torch.nn as nn
 from transformers import CLIPModel
 
+import warnings
+warnings.filterwarnings('ignore')
 
 class CLIPDetector(nn.Module):
     """

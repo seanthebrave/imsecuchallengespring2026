@@ -14,6 +14,9 @@ from tqdm import tqdm
 import albumentations as A
 from albumentations.pytorch import ToTensorV2
 
+import warnings
+warnings.filterwarnings('ignore')
+
 
 class TestDataset(Dataset):
     """Load test images without labels"""

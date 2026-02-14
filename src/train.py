@@ -6,7 +6,6 @@ Team: Antonello Di Pede, Dario Gosmar, Andrea Gaudino
 
 import torch
 import torch.nn as nn
-import warnings
 import matplotlib.pyplot as plt
 import json
 import os
@@ -14,7 +13,8 @@ from tqdm import tqdm
 from sklearn.metrics import roc_auc_score
 
 
-warnings.filterwarnings('ignore', category=UserWarning)
+import warnings
+warnings.filterwarnings('ignore')
 
 def train_epoch(model, dataloader, optimizer, criterion, device, accumulation_steps=2):
     """
