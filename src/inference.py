@@ -97,9 +97,8 @@ def predict(model_path, test_images_dir, output_csv, device='mps', batch_size=16
             probs = torch.sigmoid(outputs).cpu().numpy()
             
             for img_name, prob in zip(img_names, probs):
-                img_id = img_name.replace('.jpg', '').replace('.png', '').replace('.jpeg', '')
                 results.append({
-                    'image_name': img_id,
+                    'image_name': img_name,
                     'label': float(prob)
                 })
     
