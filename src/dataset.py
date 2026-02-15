@@ -117,3 +117,40 @@ def get_transforms():
     ])
     
     return train_transform, val_transform
+
+
+class TransformSubset(Dataset):
+    """
+    Apply specific transform to subset of dataset
+    
+    Allows using different transforms for train/val from same base dataset
+    """
+    
+    def __init__(self, base_dataset, indices, transform):
+        self.base_dataset = base_dataset
+        self.indices = indices
+        self.transform = transform
+    
+    def __len__(self):
+        return len(self.indices)
+    
+    def __getitem__(self, idx):
+        # Get image from base dataset (without transform)
+        actual_idx = self.indices[idx]
+        row = self.base_dataset.label_df.iloc[actual_idx]
+        
+        # Build path and load image
+        img_path = os.path.join(row['shard_path'], 'images', row['image_name'])
+        
+        try:
+            image = np.array(Image.open(img_path).convert('RGB'))
+        except Exception as e:
+            print(f"Error loading {img_path}: {e}")
+            image = np.zeros((504, 504, 3), dtype=np.uint8)
+        
+        # Apply THIS subset's transform
+        if self.transform:
+            image = self.transform(image=image)['image']
+        
+        label = int(row['label'])
+        return image, label
