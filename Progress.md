@@ -118,6 +118,30 @@ Real         1552     243   (86.5% correct)
 Fake          170    3035   (94.7% correct)
 ```
 
+### Day 3-4: Full Training & TTA Experiments (Feb 15-16)
+
+**What we did:**
+1. Completed full CLIP training on 277k images (6 epochs, ~21 hours)
+2. Generated CodaBench and Kaggle submissions
+3. Identified robust AUC improvement strategy
+
+**Full Training Results:**
+
+| Epoch | Train Loss | Val AUC | Time/Epoch |
+|-------|-----------|---------|------------|
+| 1 | 0.3242 | 0.9740 | 3.5h |
+| 2 | 0.2719 | 0.9815 | 3.5h |
+| 3 | 0.2500 | 0.9849 | 3.5h |
+| 4 | 0.2358 | 0.9865 | 3.5h |
+| 5 | 0.2280 | 0.9874 | 3.5h |
+| **6** | **0.2244** | **0.9877** | **3.5h** |
+
+**Key Findings:**
+- Loss decreased steadily with no overfitting
+- Validation AUC improved every epoch
+- Training completed in 21 hours
+- Best model: epoch 6 with AUC 0.9877
+
 ---
 
 ## 📊 Model Behavior
@@ -135,6 +159,10 @@ Fake          170    3035   (94.7% correct)
   - Real images → low scores (0.0-0.3)
   - Fake images → high scores (0.7-1.0)
 - Some uncertain cases in middle (0.4-0.6)
+
+**After FULL training:**
+- ROC AUC : 0.9877
+- Train Loss: 0.2244
 
 ### How the Model Works
 
@@ -231,6 +259,8 @@ Classifier Head (TRAINABLE)
 Output: Probability of fake (0-1)
 ```
 
+### Loss Function BCEWithLogits
+
 **Why freeze CLIP?**
 - CLIP already knows how to extract good features
 - Training only 197k parameters (vs 149M)
@@ -245,66 +275,53 @@ Output: Probability of fake (0-1)
 - Optimizer: AdamW (weight decay 0.01)
 - Scheduler: Cosine annealing
 - Loss: Binary Cross-Entropy with Logits
-- Epochs: 10
+- Epochs: 6
 
 **Hardware utilization:**
 - Device: MPS (Apple M4 GPU)
 - Speed: ~1.35 iterations/second
 - Memory: ~8-10GB RAM usage
-- Time: ~35 minutes per epoch
+- Time: ~3h 35 minutes per epoch
 
+### Robust vs Clean AUC Gap Analysis
+
+**The Problem:**
+Our model achieves 96.24% Clean AUC but only 85.21% Robust AUC - an 11% gap. This means the model performs excellently on pristine images but struggles when images undergo real-world transformations (JPEG compression, blur, resizing).
+
+**Why This Happens:**
+
+Current training approach:
+```
+Training images:   70% with augmentation (JPEG, blur, resize)
+Validation images: 100% clean (center crop only)
+```
+
+**Issue:** Model is validated on clean images, so optimization focuses on Clean AUC rather than Robust AUC. Even though training sees degraded images, the validation metric doesn't reward robustness.
+
+
+### Proposed Solution: Aggressive Augmentation Strategy
+
+**Current Augmentation (Moderate):**
+- 70% of images augmented
+- JPEG quality: 40-95%
+- Blur radius: 3-9 pixels
+- Downscale: 30-70% of original
+
+**Proposed Augmentation (Aggressive):**
+- 95% of images augmented
+- JPEG quality: 20-90% (much more degraded)
+- Blur radius: 5-15 pixels (stronger blur)
+- Downscale: 20-60% of original (more aggressive)
+- Cascade transformations: JPEG + blur together
+- Validation with light augmentation (50% probability)
 ---
-
-## 📈 Training Curves
-
-### Loss Progression
-- Epoch 1: 0.396
-- Epoch 5: 0.286
-- Epoch 10: 0.264
-
-**Interpretation:** Steady decrease = model learning properly, no overfitting
-
-### AUC Progression
-- Epoch 1: 0.918
-- Epoch 5: 0.941
-- Epoch 10: 0.946
-
-**Interpretation:** Continuous improvement = good generalization
-
----
-
-## 🎓 Key Learnings
-
-### What Worked Well
-1. **CLIP as backbone** - Excellent feature extractor
-2. **Aggressive augmentation** - Critical for robustness
-3. **Small classifier head** - Prevents overfitting
-4. **Gradient accumulation** - Simulates larger batches on limited RAM
-
-### Challenges Faced
-1. **Image size mismatch** - CLIP expects 224×224, we use 448×448
-   - **Solution:** `interpolate_pos_encoding=True`
-2. **Variable image dimensions** - Some images smaller than 448
-   - **Solution:** `SmallestMaxSize(512)` then crop
-3. **Training time** - 35 min/epoch on M4 Pro
-   - **Solution:** Gradient accumulation for efficiency
-
-### Insights
-- **No padding with zeros** - Artificial borders hurt performance
-- **Reflection padding** would be better than zero padding
-- **Higher resolution (448 vs 224)** helps capture fine details
-- **Train/val split crucial** - Need labels to measure AUC
-
----
-
 
 ## 🎯 Next Steps
 
-### Full CLIP Training
+### Full CLIP Training With Massive Argumentation
 - Train on all 277k images (6 shards)
 - Expected: 94-95% accuracy
 - Time: ~19 hours (6 epochs)
-- Simple, proven approach
 
 ---
 
@@ -322,5 +339,6 @@ Output: Probability of fake (0-1)
 
 ---
 
-**Last Updated:** February 14, 2026  
-**Current Best Model:** `clip_medium.pth` (AUC 0.946)
+**Last Updated:** February 15, 2026  
+**Current Best Model:** `clip_full_epoch6.pth` (AUC 0.9877)
+**Next Milestone:** Re-training with aggressive augmentation for Robust AUC improvement
