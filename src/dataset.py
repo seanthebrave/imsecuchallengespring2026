@@ -79,40 +79,185 @@ class NTIRETrainDataset(Dataset):
 
 def get_transforms():
     """
-    Get training and validation transforms
-    
-    Returns:
-        train_transform: Aggressive augmentation for robustness
-        val_transform: Minimal transforms for validation
+    ULTRA-AGGRESSIVE augmentation for maximum robustness
+    Push degradation to the extreme limits!
     """
     
-    # Training: simulate real-world degradations
     train_transform = A.Compose([
-        # Resize smallest side to 512 (preserves aspect ratio)
+        # Initial resize
         A.SmallestMaxSize(max_size=512, interpolation=1),
-        
-        # Random crop 448 (compatible with both CLIP-16 and DINOv2-14)
         A.RandomCrop(448, 448),
         A.HorizontalFlip(p=0.5),
         
-        # Post-processing simulation (70% probability)
+        # ============================================
+        # LEVEL 1: EXTREME COMPRESSION & BLUR (98%)
+        # ============================================
         A.OneOf([
-            A.ImageCompression(quality_range=(40, 95), p=1.0),
-            A.GaussianBlur(blur_limit=(3, 9), p=1.0),
-            A.Downscale(scale_range=(0.3, 0.7), p=1.0),
-            A.GaussNoise(var_limit=(10.0, 50.0), p=1.0),
-        ], p=0.7),
+            # JPEG compression: VERY LOW quality
+            A.ImageCompression(
+                quality_range=(10, 95),  # ← Min 10% quality!
+                compression_type=A.ImageCompression.ImageCompressionType.JPEG,
+                p=1.0
+            ),
+            
+            # Gaussian blur: VERY STRONG
+            A.GaussianBlur(
+                blur_limit=(3, 21),  # ← Max 21px blur!
+                sigma_limit=(0.1, 3.0),
+                p=1.0
+            ),
+            
+            # Motion blur: simula camera shake
+            A.MotionBlur(
+                blur_limit=(5, 19),  # ← Strong motion
+                p=1.0
+            ),
+            
+            # Median blur: diverso tipo di blur
+            A.MedianBlur(
+                blur_limit=(3, 11),
+                p=1.0
+            ),
+        ], p=0.98),  # ← 98% probability!
         
-        # Normalize and convert to tensor
-        A.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
+        # ============================================
+        # LEVEL 2: EXTREME DOWNSCALING (95%)
+        # ============================================
+        A.Downscale(
+            scale_range=(0.1, 0.7),  # ← Down to 10% size!
+            interpolation=dict(
+                upscale=cv2.INTER_LINEAR,
+                downscale=cv2.INTER_AREA
+            ),
+            p=0.95
+        ),
+        
+        # ============================================
+        # LEVEL 3: NOISE & ARTIFACTS (90%)
+        # ============================================
+        A.OneOf([
+            # Gaussian noise: HIGH variance
+            A.GaussNoise(
+                var_limit=(30.0, 120.0),  # ← Very noisy!
+                mean=0,
+                p=1.0
+            ),
+            
+            # ISO noise: realistic sensor noise
+            A.ISONoise(
+                color_shift=(0.02, 0.15),
+                intensity=(0.3, 1.0),  # ← High intensity!
+                p=1.0
+            ),
+            
+            # Multiplicative noise
+            A.MultiplicativeNoise(
+                multiplier=(0.7, 1.3),
+                elementwise=True,
+                p=1.0
+            ),
+        ], p=0.90),
+        
+        # ============================================
+        # LEVEL 4: COLOR DEGRADATION (85%)
+        # ============================================
+        A.OneOf([
+            # Posterize: reduce color depth
+            A.Posterize(
+                num_bits=(2, 6),  # ← Very low bit depth!
+                p=1.0
+            ),
+            
+            # Color jitter: EXTREME shifts
+            A.ColorJitter(
+                brightness=0.4,  # ← High variation
+                contrast=0.4,
+                saturation=0.4,
+                hue=0.2,
+                p=1.0
+            ),
+            
+            # Random gamma: lighting changes
+            A.RandomGamma(
+                gamma_limit=(40, 160),  # ← Wide range!
+                p=1.0
+            ),
+            
+            # Random brightness/contrast
+            A.RandomBrightnessContrast(
+                brightness_limit=0.4,
+                contrast_limit=0.4,
+                p=1.0
+            ),
+        ], p=0.85),
+        
+        # ============================================
+        # LEVEL 5: CASCADE - MULTIPLE DEGRADATIONS (80%)
+        # ============================================
+        A.Sequential([
+            # JPEG + Blur together
+            A.ImageCompression(
+                quality_range=(15, 70),  # ← Low quality
+                p=0.7
+            ),
+            A.GaussianBlur(
+                blur_limit=(3, 13),
+                p=0.6
+            ),
+            # Add noise on top
+            A.GaussNoise(
+                var_limit=(20.0, 80.0),
+                p=0.5
+            ),
+        ], p=0.80),  # ← 80% get TRIPLE degradation!
+        
+        # ============================================
+        # LEVEL 6: SPATIAL DISTORTIONS (Optional, 30%)
+        # ============================================
+        A.OneOf([
+            # Grid distortion
+            A.GridDistortion(
+                num_steps=5,
+                distort_limit=0.3,
+                p=1.0
+            ),
+            
+            # Optical distortion (lens effects)
+            A.OpticalDistortion(
+                distort_limit=0.3,
+                shift_limit=0.3,
+                p=1.0
+            ),
+        ], p=0.30),
+        
+        # ============================================
+        # FINAL: Normalize
+        # ============================================
+        A.Normalize(
+            mean=[0.485, 0.456, 0.406],
+            std=[0.229, 0.224, 0.225]
+        ),
         ToTensorV2()
     ])
     
-    # Validation: minimal transforms
+    # ============================================
+    # VALIDATION: MODERATE DEGRADATION (70%)
+    # ============================================
     val_transform = A.Compose([
         A.SmallestMaxSize(max_size=512, interpolation=1),
         A.CenterCrop(448, 448),
-        A.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
+        
+        # Moderate degradations for validation
+        A.OneOf([
+            A.ImageCompression(quality_range=(40, 90), p=1.0),
+            A.GaussianBlur(blur_limit=(3, 11), p=1.0),
+            A.Downscale(scale_range=(0.3, 0.7), p=1.0),
+        ], p=0.70),  # ← 70% degradation in validation!
+        
+        A.Normalize(
+            mean=[0.485, 0.456, 0.406],
+            std=[0.229, 0.224, 0.225]
+        ),
         ToTensorV2()
     ])
     
