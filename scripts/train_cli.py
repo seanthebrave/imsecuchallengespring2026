@@ -54,7 +54,7 @@ def build_model(model_name: str):
 
 
 @torch.no_grad()
-def evaluate_auc(model, loader, device):
+def evaluate_auc(model, loader, device, *, wandb_run=None, epoch: int | None = None, global_step: int | None = None):
     model.eval()
     all_probs = []
     all_labels = []
@@ -64,10 +64,26 @@ def evaluate_auc(model, loader, device):
         logits = model(images).squeeze()
         probs = torch.sigmoid(logits).detach().float().cpu().numpy()
 
-        all_probs.extend(probs.tolist())
-        all_labels.extend(labels.detach().cpu().numpy().tolist())
+        labels_np = labels.detach().cpu().numpy()
 
-    return roc_auc_score(all_labels, all_probs)
+        # Optional: log every validation prediction too
+        if wandb_run is not None and global_step is not None and epoch is not None:
+            for p, y in zip(probs.tolist(), labels_np.tolist()):
+                wandb_run.log(
+                    {
+                        "epoch": epoch,
+                        "val/pred_prob": float(p),
+                        "val/label": int(y),
+                    },
+                    step=global_step,
+                )
+                global_step += 1
+
+        all_probs.extend(probs.tolist())
+        all_labels.extend(labels_np.tolist())
+
+    auc = roc_auc_score(all_labels, all_probs)
+    return (auc, global_step) if global_step is not None else auc
 
 
 def _move_optimizer_state_to_device(optimizer: torch.optim.Optimizer, device: torch.device):
@@ -172,6 +188,9 @@ def train(
     #--------------------------------
     # TRAINING LOOP
     #--------------------------------
+
+    global_step = 0
+
     for epoch in range(start_epoch, epochs):
         epoch_start = time.time()
         log(f"\nEpoch {epoch + 1}/{epochs}")
@@ -195,11 +214,40 @@ def train(
                 optimizer.step()
                 optimizer.zero_grad(set_to_none=True)
 
-            train_loss += loss.item() * accumulation_steps
-            pbar.set_postfix({"loss": f"{loss.item() * accumulation_steps:.4f}"})
+            batch_loss = float(loss.item() * accumulation_steps)
+            train_loss += batch_loss
+            pbar.set_postfix({"loss": f"{batch_loss:.4f}"})
+
+            # ---- W&B PER-PREDICTION LOGGING (inside epoch) ----
+            if wandb_run is not None:
+                with torch.no_grad():
+                    probs = torch.sigmoid(logits.detach()).float().cpu().view(-1)
+                    y_true = labels.detach().float().cpu().view(-1)
+
+                # Log every prediction (can be VERY slow / a lot of data)
+                current_lr = float(optimizer.param_groups[0]["lr"])
+                for p, y in zip(probs.tolist(), y_true.tolist()):
+                    wandb_run.log(
+                        {
+                            "epoch": epoch + 1,
+                            "train/loss_batch": batch_loss,   # repeats for each pred in the batch
+                            "train/lr": current_lr,
+                            "train/pred_prob": float(p),
+                            "train/label": int(round(y)),
+                        },
+                        step=global_step,
+                    )
+                    global_step += 1
 
         avg_loss = train_loss / max(1, len(train_loader))
-        val_auc = evaluate_auc(model, val_loader, device)
+        val_auc, global_step = evaluate_auc(
+            model,
+            val_loader,
+            device,
+            wandb_run=wandb_run,
+            epoch=epoch + 1,
+            global_step=global_step,
+        )
 
         history["train_loss"].append(avg_loss)
         history["val_auc"].append(val_auc)
@@ -210,19 +258,16 @@ def train(
         remaining_time_h = (remaining_epochs * epoch_time) / 3600.0
 
         if wandb_run is not None:
-            try:
-                current_lr = float(optimizer.param_groups[0]["lr"])
-            except Exception:
-                current_lr = None
+            current_lr = float(optimizer.param_groups[0]["lr"])
             wandb_run.log(
                 {
                     "epoch": epoch + 1,
-                    "train/loss": float(avg_loss),
+                    "train/loss_epoch": float(avg_loss),
                     "val/roc_auc": float(val_auc),
                     "train/lr": current_lr,
                     "val/best_roc_auc": float(best_auc),
                 },
-                step=epoch + 1,
+                step=global_step,
             )
 
         log(f"Epoch {epoch+1}/{epochs} Results:")
