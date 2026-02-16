@@ -8,6 +8,8 @@ import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
 from tqdm import tqdm
+from src.dataset import NTIRETrainDataset, TransformSubset, get_transforms
+
 
 try:
     from sklearn.metrics import roc_auc_score
@@ -238,7 +240,7 @@ def main():
     parser.add_argument(
         "--data-root",
         type=str,
-        default="data/train",
+        default="../data/train",
         help="Path to training data root (e.g., data/train)",
     )
     parser.add_argument(
@@ -307,8 +309,6 @@ def main():
     torch.manual_seed(args.seed)
 
     shards = parse_shards(args.shards)
-
-    from src.dataset import NTIRETrainDataset, TransformSubset, get_transforms
 
     print("=" * 60)
     print("TRAINING (CLI)")
