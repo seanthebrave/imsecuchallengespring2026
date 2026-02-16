@@ -1,3 +1,4 @@
+import _init_paths
 import os
 import sys
 import time
