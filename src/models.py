@@ -274,10 +274,11 @@ class TransFusionNet(nn.Module):
     """
     Full Network Transformer fusion:
 
-    | DINOV2 |               | CLIP |
-              \                 /
-                \               /
-                 --> [Transformer] --> Classifier
+    | DINOV2 |                 | CLIP |
+    |--------|   Stream-wise   |------|
+    |        |   + Spatial     |      |
+    |        |   Transformer   |      |
+    |        |                 |      |
     """
 
     def __init__(self,

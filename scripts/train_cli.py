@@ -22,6 +22,7 @@ except Exception as e:
 
 def parse_shards(s: str | None):
     """
+    Helper to parse shard selection string into a list of integers or None (for all shards).
     Accepts:
       - None / "all" -> None (meaning: all shards)
       - "0" -> [0]
@@ -37,6 +38,7 @@ def parse_shards(s: str | None):
 
 def build_model(model_name: str):
     """
+    Helper to build model by name. Matches the models implemented in src/models.py
     Supported: clip, dino, transfusion
     """
     from src.models import CLIPDetector, DINOv2Detector, TransFusionNet
@@ -89,7 +91,11 @@ def train(
     save_prefix,
     log_path,
     resume_path: str | None = None,
+    wandb_run=None,
 ):
+    #--------------------------------
+    # SETUP: model, optimizer, scheduler, criterion, logging
+    #--------------------------------
     os.makedirs(checkpoint_dir, exist_ok=True)
 
     model = model.to(device)
@@ -126,7 +132,9 @@ def train(
         log(f"Resuming from: {resume_path}")
     log("=" * 60)
 
-    # --- Resume ---
+    #--------------------------------
+    # RESUME CHECKPOINT (if provided)
+    #--------------------------------
     if resume_path:
         ckpt = torch.load(resume_path, map_location="cpu")
         model.load_state_dict(ckpt["model_state_dict"], strict=True)
@@ -161,7 +169,9 @@ def train(
 
         log(f"✓ Loaded checkpoint (last_epoch={last_epoch}); continuing at epoch {start_epoch + 1}/{epochs}")
 
-    # --- Training loop ---
+    #--------------------------------
+    # TRAINING LOOP
+    #--------------------------------
     for epoch in range(start_epoch, epochs):
         epoch_start = time.time()
         log(f"\nEpoch {epoch + 1}/{epochs}")
@@ -199,12 +209,46 @@ def train(
         remaining_epochs = epochs - (epoch + 1)
         remaining_time_h = (remaining_epochs * epoch_time) / 3600.0
 
+        if wandb_run is not None:
+            try:
+                current_lr = float(optimizer.param_groups[0]["lr"])
+            except Exception:
+                current_lr = None
+            wandb_run.log(
+                {
+                    "epoch": epoch + 1,
+                    "train/loss": float(avg_loss),
+                    "val/roc_auc": float(val_auc),
+                    "train/lr": current_lr,
+                    "val/best_roc_auc": float(best_auc),
+                },
+                step=epoch + 1,
+            )
+
         log(f"Epoch {epoch+1}/{epochs} Results:")
         log(f"  Train Loss: {avg_loss:.4f}")
         log(f"  Val AUC:    {val_auc:.4f}")
         log(f"  Epoch time: {epoch_time/60:.1f} minutes")
         log(f"  Remaining:  ~{remaining_time_h:.1f} hours")
 
+        if val_auc > best_auc:
+            # Save best model checkpoint -> overwrite previous best
+            best_ckpt_path = os.path.join(checkpoint_dir, f"{save_prefix}_best.pth")
+            torch.save(
+                {
+                    "epoch": epoch,  # 0-based
+                    "model_state_dict": model.state_dict(),
+                    "optimizer_state_dict": optimizer.state_dict(),
+                    "scheduler_state_dict": scheduler.state_dict(),
+                    "auc": val_auc,
+                    "loss": avg_loss,
+                    "history": history,
+                },
+                best_ckpt_path,
+            )
+            best_auc = val_auc
+            log("  🏆 New best AUC!")
+        
         # Save checkpoint EVERY epoch
         ckpt_path = os.path.join(checkpoint_dir, f"{save_prefix}_epoch{epoch+1}.pth")
         torch.save(
@@ -220,10 +264,6 @@ def train(
             ckpt_path,
         )
         log(f"  ✓ Checkpoint saved: {ckpt_path}")
-
-        if val_auc > best_auc:
-            best_auc = val_auc
-            log("  🏆 New best AUC!")
 
         scheduler.step()
 
@@ -289,9 +329,21 @@ def main():
         default="auto",
         help="auto | cpu | mps | cuda",
     )
+    parser.add_argument(
+        "--wandb",
+        action="store_true",
+        help="Enable Weights & Biases logging (optional). Requires: pip install wandb",
+    )
+    parser.add_argument("--wandb-project", type=str, default="ntire2026-aigc-detection")
+    parser.add_argument("--wandb-entity", type=str, default=None)
+    parser.add_argument("--wandb-name", type=str, default=None)
+    parser.add_argument("--wandb-tags", type=str, default=None, help="Comma-separated tags, e.g. clip,aug448,shard0")
+    parser.add_argument("--wandb-group", type=str, default=None)
     args = parser.parse_args()
 
-    # Ensure imports work when the script is in scripts/
+    #--------------------------------
+    # SETUP: device, reproducibility, model, dataset, logging
+    #--------------------------------
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     sys.path.append(repo_root)
 
@@ -320,6 +372,33 @@ def main():
     print(f"Shards: {shards if shards is not None else 'ALL'}")
     print("=" * 60)
 
+    # Optional W&B init
+    wandb_run = None
+    if args.wandb:
+        try:
+            import wandb
+        except Exception as e:
+            raise RuntimeError(
+                "W&B logging requested via --wandb but wandb is not installed. "
+                "Install with: pip install wandb"
+            ) from e
+
+        tags = None
+        if args.wandb_tags:
+            tags = [t.strip() for t in args.wandb_tags.split(",") if t.strip()]
+
+        wandb_run = wandb.init(
+            project=args.wandb_project,
+            entity=args.wandb_entity,
+            name=args.wandb_name,
+            group=args.wandb_group,
+            tags=tags,
+            config=vars(args),
+        )
+
+    #--------------------------------
+    # DATASET & MODEL
+    #--------------------------------
     # Transforms (same pattern as notebook 09: base dataset has no transform)
     train_transform, val_transform = get_transforms()
 
@@ -363,6 +442,9 @@ def main():
     save_prefix = args.save_prefix or args.model.lower()
     log_path = args.log_path or os.path.join(args.checkpoint_dir, f"{save_prefix}.log")
 
+    #--------------------------------
+    # TRAIN
+    #--------------------------------
     model, history = train(
         model,
         train_loader,
@@ -376,7 +458,14 @@ def main():
         save_prefix=save_prefix,
         log_path=log_path,
         resume_path=args.resume,
+        wandb_run=wandb_run,
     )
+
+    if wandb_run is not None:
+        try:
+            wandb_run.finish()
+        except Exception:
+            pass
 
     print("\n" + "=" * 60)
     print("✅ TRAINING COMPLETED")
