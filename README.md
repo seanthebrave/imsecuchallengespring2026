@@ -18,9 +18,7 @@ Course project for **IMSECU 2026** (Eurecom).
 ## Approach
 
 ### Model Architecture
-- **Ensemble approach** combining:
   - **CLIP ViT-B/16**: Semantic high-level features
-  - **DINOv2 ViT-B/14**: Self-supervised robust features
   
 ### Key Strategy
 - **Aggressive augmentation** during training to simulate real-world degradations:
@@ -89,6 +87,6 @@ Based on recent SOTA approaches:
 
 ## Authors
 
-**Antonello Di Pede** - Eurecom IMSECU 2026
-**Dario Gosmar** - Eurecom IMSECU 2026
-**Andrea Gaudino** - Eurecom IMSECU 2026
+**Antonello Di Pede** 
+**Dario Gosmar** 
+**Andrea Gaudino** 
