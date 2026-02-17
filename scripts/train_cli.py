@@ -10,6 +10,7 @@ import torch.nn as nn
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 from src.dataset import NTIRETrainDataset, TransformSubset, get_transforms
+from src.models import CLIPDetector, DINOv2Detector, TransFusionNet
 
 
 try:
@@ -41,7 +42,6 @@ def build_model(model_name: str):
     Helper to build model by name. Matches the models implemented in src/models.py
     Supported: clip, dino, transfusion
     """
-    from src.models import CLIPDetector, DINOv2Detector, TransFusionNet
 
     name = model_name.strip().lower()
     if name in ("clip", "clipdetector"):
@@ -54,7 +54,7 @@ def build_model(model_name: str):
 
 
 @torch.no_grad()
-def evaluate_auc(model, loader, device, *, wandb_run=None, epoch: int | None = None, global_step: int | None = None):
+def evaluate_auc(model, loader, device, *, wandb_run=None, epoch: int | None = None):
     model.eval()
     all_probs = []
     all_labels = []
@@ -66,24 +66,11 @@ def evaluate_auc(model, loader, device, *, wandb_run=None, epoch: int | None = N
 
         labels_np = labels.detach().cpu().numpy()
 
-        # Optional: log every validation prediction too
-        if wandb_run is not None and global_step is not None and epoch is not None:
-            for p, y in zip(probs.tolist(), labels_np.tolist()):
-                wandb_run.log(
-                    {
-                        "epoch": epoch,
-                        "val/pred_prob": float(p),
-                        "val/label": int(y),
-                    },
-                    step=global_step,
-                )
-                global_step += 1
-
         all_probs.extend(probs.tolist())
         all_labels.extend(labels_np.tolist())
 
     auc = roc_auc_score(all_labels, all_probs)
-    return (auc, global_step) if global_step is not None else auc
+    return auc
 
 
 def _move_optimizer_state_to_device(optimizer: torch.optim.Optimizer, device: torch.device):
@@ -218,26 +205,16 @@ def train(
             train_loss += batch_loss
             pbar.set_postfix({"loss": f"{batch_loss:.4f}"})
 
-            # ---- W&B PER-PREDICTION LOGGING (inside epoch) ----
-            if wandb_run is not None:
-                with torch.no_grad():
-                    probs = torch.sigmoid(logits.detach()).float().cpu().view(-1)
-                    y_true = labels.detach().float().cpu().view(-1)
-
-                # Log every prediction (can be VERY slow / a lot of data)
-                current_lr = float(optimizer.param_groups[0]["lr"])
-                for p, y in zip(probs.tolist(), y_true.tolist()):
-                    wandb_run.log(
-                        {
-                            "epoch": epoch + 1,
-                            "train/loss_batch": batch_loss,   # repeats for each pred in the batch
-                            "train/lr": current_lr,
-                            "train/pred_prob": float(p),
-                            "train/label": int(round(y)),
-                        },
-                        step=global_step,
-                    )
-                    global_step += 1
+            # LOG every train_loss in W&B
+            if wandb_run is not None and global_step is not None:
+                wandb_run.log(
+                    {
+                        "epoch": epoch,
+                        "train/loss_batch": float(batch_loss),
+                    },
+                    step=global_step,
+                )
+                global_step += 1
 
         avg_loss = train_loss / max(1, len(train_loader))
         val_auc, global_step = evaluate_auc(
@@ -245,9 +222,21 @@ def train(
             val_loader,
             device,
             wandb_run=wandb_run,
-            epoch=epoch + 1,
-            global_step=global_step,
+            epoch=epoch + 1
         )
+
+        if wandb_run is not None:
+            current_lr = float(optimizer.param_groups[0]["lr"])
+            wandb_run.log(
+                {
+                    "epoch": epoch + 1,
+                    "train/loss_epoch": float(avg_loss),
+                    "val/roc_auc": float(val_auc),
+                    "train/lr": current_lr,
+                    "val/best_roc_auc": float(best_auc),
+                },
+                step=global_step,  # log at the current train-step
+            )
 
         history["train_loss"].append(avg_loss)
         history["val_auc"].append(val_auc)
