@@ -13,7 +13,7 @@ from torch.utils.data import Dataset, DataLoader
 from tqdm import tqdm
 import albumentations as A
 from albumentations.pytorch import ToTensorV2
-from src.models import CLIPDetector, DINODetector, TransFusionNet
+from src.models import CLIPDetector, DINOv2Detector, TransFusionNet
 
 import warnings
 warnings.filterwarnings('ignore')
@@ -69,7 +69,7 @@ def predict(model_path, model_type, test_images_dir, output_csv, device='mps', b
     if model_type == 'clip':
         model = CLIPDetector()
     elif model_type == 'dino':
-        model = DINODetector()
+        model = DINOv2Detector()
     elif model_type == 'transfusion':
         model = TransFusionNet()
     else:
