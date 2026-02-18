@@ -13,6 +13,7 @@ from torch.utils.data import Dataset, DataLoader
 from tqdm import tqdm
 import albumentations as A
 from albumentations.pytorch import ToTensorV2
+from src.models import CLIPDetector, DINODetector, TransFusionNet
 
 import warnings
 warnings.filterwarnings('ignore')
@@ -51,21 +52,29 @@ class TestDataset(Dataset):
         return image, img_name
 
 
-def predict(model_path, test_images_dir, output_csv, device='mps', batch_size=16):
+def predict(model_path, model_type, test_images_dir, output_csv, device='mps', batch_size=16):
     """
     Generate predictions on test set
     
     Args:
         model_path: Path to model checkpoint
+        model_type: Type of model (clip, dino or transfusion)
         test_images_dir: Directory with test images
         output_csv: Output CSV path
         device: Device (mps/cuda/cpu)
         batch_size: Batch size
     """
-    from src.models import CLIPDetector
     
     # Load model
-    model = CLIPDetector()
+    if model_type == 'clip':
+        model = CLIPDetector()
+    elif model_type == 'dino':
+        model = DINODetector()
+    elif model_type == 'transfusion':
+        model = TransFusionNet()
+    else:
+        raise ValueError(f"Unknown model type: {model_type}")
+    
     checkpoint = torch.load(model_path, map_location=device, weights_only=False)
     model.load_state_dict(checkpoint['model_state_dict'])
     model = model.to(device)
