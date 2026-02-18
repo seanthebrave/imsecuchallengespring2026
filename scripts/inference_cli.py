@@ -93,12 +93,6 @@ def main():
         action="store_true",
         help="Also write a CodaBench CSV with column name 'score' instead of 'label'",
     )
-    parser.add_argument(
-        "--codabench-csv",
-        type=str,
-        default=None,
-        help="Optional path for CodaBench CSV (defaults to output-csv with 'codabench_' prefix)",
-    )
     args = parser.parse_args()
 
     device = auto_device(args.device)
@@ -163,7 +157,7 @@ def main():
                 results.append({"image_name": name, "label": float(p)})
 
     df = pd.DataFrame(results)
-    df.to_csv(args.output_csv, index=False)
+    #df.to_csv(args.output_csv, index=False)
 
     print("\n" + "=" * 60)
     print("DONE")
@@ -177,12 +171,9 @@ def main():
     )
 
     if args.codabench:
-        if args.codabench_csv is None:
-            out_dir = os.path.dirname(args.output_csv) or "."
-            out_base = os.path.basename(args.output_csv)
-            codabench_path = os.path.join(out_dir, f"codabench_{out_base}")
-        else:
-            codabench_path = args.codabench_csv
+        out_dir = os.path.dirname(args.output_csv) or "."
+        out_base = os.path.basename(args.output_csv)
+        codabench_path = os.path.join(out_dir, f"codabench_{out_base}")
 
         os.makedirs(os.path.dirname(codabench_path) or ".", exist_ok=True)
 
