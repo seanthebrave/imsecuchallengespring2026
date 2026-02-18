@@ -217,7 +217,7 @@ def train(
                 global_step += 1
 
         avg_loss = train_loss / max(1, len(train_loader))
-        val_auc, global_step = evaluate_auc(
+        val_auc = evaluate_auc(
             model,
             val_loader,
             device,
