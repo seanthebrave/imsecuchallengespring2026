@@ -88,11 +88,6 @@ def main():
     parser.add_argument("--output-csv", type=str, required=True, help="Output CSV path (image_name,label)")
     parser.add_argument("--device", type=str, default="auto", help="auto | cuda | mps | cpu")
     parser.add_argument("--num-workers", type=int, default=2)
-    parser.add_argument(
-        "--codabench",
-        action="store_true",
-        help="Also write a CodaBench CSV with column name 'score' instead of 'label'",
-    )
     args = parser.parse_args()
 
     device = auto_device(args.device)
@@ -157,7 +152,6 @@ def main():
                 results.append({"image_name": name, "label": float(p)})
 
     df = pd.DataFrame(results)
-    #df.to_csv(args.output_csv, index=False)
 
     print("\n" + "=" * 60)
     print("DONE")
@@ -170,16 +164,15 @@ def main():
         f"  Fake(>0.5)={(df['label'] > 0.5).sum():,}  Real(<=0.5)={(df['label'] <= 0.5).sum():,}"
     )
 
-    if args.codabench:
-        out_dir = os.path.dirname(args.output_csv) or "."
-        out_base = os.path.basename(args.output_csv)
-        codabench_path = os.path.join(out_dir, f"codabench_{out_base}")
+    out_dir = os.path.dirname(args.output_csv) or "."
+    out_base = os.path.basename(args.output_csv)
+    codabench_path = os.path.join(out_dir, f"codabench_{out_base}")
 
-        os.makedirs(os.path.dirname(codabench_path) or ".", exist_ok=True)
+    os.makedirs(os.path.dirname(codabench_path) or ".", exist_ok=True)
 
-        df_codabench = df.rename(columns={"label": "score"})
-        df_codabench.to_csv(codabench_path, index=False)
-        print(f"✓ CodaBench CSV: {codabench_path}")
+    df_codabench = df.rename(columns={"label": "score"})
+    df_codabench.to_csv(codabench_path, index=False)
+    print(f"✓ CodaBench CSV: {codabench_path}")
 
 
 if __name__ == "__main__":

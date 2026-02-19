@@ -91,6 +91,52 @@ pip install -r requirements.txt
 
 ---
 
+## Training & Inference
+
+To train a model it is sufficient to launch the `train_cli` script using the following format
+
+```python
+python scripts/train_cli.py \
+    --model transfusion \
+    --shards all \
+    --epochs 6 \
+    --batch-size 16 \
+    --data-root "../data/train" \
+    --wandb \
+    --wandb-tags transfusion,shard0
+```
+
+Where:
+
+- `data-root`: the root folder for the dataset
+- `model`: the type of model between [clip, dino, transfusion]
+- `shards`: the number of shards (separated with commas)
+- `epochs`: the number of epochs
+- `batch-size`: the batch size
+- `lr`: the learning rate
+- `val-split`: the percentage of validation
+- `save-prefix`: the prefix of the checkpoint
+- `resume`: the path of the checkpoint to resume training
+- `wandb`: boolean to select charting in Weights & Biases
+
+Similarly, evaluation can be triggered using the command:
+
+```python
+python scripts/inference_cli.py \
+    --model transfusion \
+    --model-path /path/to/checkpoints/transfusion_best.pth \
+    --images-dir /path/to/val/images_hard \
+    --output-csv /path/to/submissions/codabench_transfusion_medium_epoch10_hard.csv
+```
+
+Where:
+To evaluate we must use the following command and specify:
+
+- `model`: the model type among clip | dino | transfusion
+- `model-path`: the path to the model's checkpoint
+- `images-dir`: directory containing images (/tmp/deepfake_data/val/images or images_hard)
+- `output-csv`: Output CSV path (image_name,label) -> /home/jovyan/submissions/codabench_transfusion_medium_epoch10.csv
+
 ## Hardware
 
 Developed and trained on:
