@@ -24,6 +24,7 @@ submissions/
 venv
 .venv
 .Venv
+.env
 deepVenv
 
 #Wandb
