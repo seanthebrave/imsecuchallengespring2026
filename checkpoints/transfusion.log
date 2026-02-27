@@ -1,0 +1,89 @@
+Training started: 2026-02-24 02:16:26
+============================================================
+Device: mps
+Trainable params: 14,450,689
+============================================================
+
+Epoch 1/6
+------------------------------------------------------------
+Training started: 2026-02-24 02:24:55
+============================================================
+Device: mps
+Trainable params: 14,450,689
+Resuming from: checkpoints/transfusion_epoch6.pth
+============================================================
+✓ Loaded checkpoint (last_epoch=5); continuing at epoch 7/8
+
+Epoch 7/8
+------------------------------------------------------------
+Epoch 7/8 Results:
+  Train Loss: 0.3053
+  Val AUC:    0.9689
+  Epoch time: 743.7 minutes
+  Remaining:  ~12.4 hours
+  ✓ Checkpoint saved: checkpoints/transfusion_epoch7.pth
+
+Epoch 8/8
+------------------------------------------------------------
+Epoch 8/8 Results:
+  Train Loss: 0.2999
+  Val AUC:    0.9689
+  Epoch time: 849.3 minutes
+  Remaining:  ~0.0 hours
+  ✓ Checkpoint saved: checkpoints/transfusion_epoch8.pth
+
+============================================================
+Training completed: 2026-02-25 04:57:58
+Best AUC: 0.9692
+============================================================
+Training started: 2026-02-25 13:14:33
+============================================================
+Device: mps
+Trainable params: 14,450,689
+Resuming from: checkpoints/transfusion_epoch6.pth
+============================================================
+✓ Loaded checkpoint (last_epoch=5); continuing at epoch 7/10
+
+Epoch 7/10
+------------------------------------------------------------
+Epoch 7/10 Results:
+  Train Loss: 0.3034
+  Val AUC:    0.9684
+  Epoch time: 734.8 minutes
+  Remaining:  ~36.7 hours
+  ✓ Checkpoint saved: checkpoints/transfusion_epoch7.pth
+
+Epoch 8/10
+------------------------------------------------------------
+Epoch 8/10 Results:
+  Train Loss: 0.3013
+  Val AUC:    0.9701
+  Epoch time: 735.6 minutes
+  Remaining:  ~24.5 hours
+  🏆 New best AUC!
+  ✓ Checkpoint saved: checkpoints/transfusion_epoch8.pth
+
+Epoch 9/10
+------------------------------------------------------------
+Epoch 9/10 Results:
+  Train Loss: 0.2980
+  Val AUC:    0.9701
+  Epoch time: 736.5 minutes
+  Remaining:  ~12.3 hours
+  🏆 New best AUC!
+  ✓ Checkpoint saved: checkpoints/transfusion_epoch9.pth
+
+Epoch 10/10
+------------------------------------------------------------
+Epoch 10/10 Results:
+  Train Loss: 0.2969
+  Val AUC:    0.9703
+  Epoch time: 736.6 minutes
+  Remaining:  ~0.0 hours
+  🏆 New best AUC!
+  ✓ Checkpoint saved: checkpoints/transfusion_epoch10.pth
+
+============================================================
+Training completed: 2026-02-27 14:18:19
+Best AUC: 0.9703
+============================================================
