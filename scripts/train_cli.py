@@ -10,7 +10,7 @@ import torch.nn as nn
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 from src.dataset import NTIRETrainDataset, TransformSubset, get_transforms
-from src.models import CLIPDetector, DINOv2Detector, TransFusionNet
+from src.models import CLIPDetector, DINOv2Detector, TransFusionNet, FrequencyExtractor
 
 
 try:

@@ -1,0 +1,39 @@
+{
+  "os":  "Linux-6.6.113+-x86_64-with-glibc2.35",
+  "python":  "CPython 3.12.12",
+  "startedAt":  "2026-02-25T05:27:00.098480Z",
+  "args":  [
+    "--model",
+    "transfusion",
+    "--shards",
+    "0,1,2,3,4",
+    "--epochs",
+    "6",
+    "--wandb",
+    "--wandb-tags",
+    "transfusion,shard0,shard1,shard2,shard3,shard4"
+  ],
+  "program":  "/content/drive/MyDrive/ImSecu/imsecuchallengespring2026/scripts/train_cli.py",
+  "codePath":  "scripts/train_cli.py",
+  "codePathLocal":  "scripts/train_cli.py",
+  "git":  {
+    "remote":  "git@gitlab.eurecom.fr:dipede/imsecuchallengespring2026.git",
+    "commit":  "47c48d575c76505dc0ae188e5513b166270bcd5c"
+  },
+  "email":  "andrea.gaudino02@gmail.com",
+  "root":  "/content/drive/MyDrive/ImSecu/imsecuchallengespring2026",
+  "host":  "6963f3a24184",
+  "executable":  "/usr/bin/python3",
+  "cpu_count":  1,
+  "cpu_count_logical":  2,
+  "disk":  {
+    "/":  {
+      "total":  "115658190848",
+      "used":  "22860632064"
+    }
+  },
+  "memory":  {
+    "total":  "13605851136"
+  },
+  "writerId":  "00apw5iw254su02cmqg4rlfux5fytapv"
+}

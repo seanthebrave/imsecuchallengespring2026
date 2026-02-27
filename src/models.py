@@ -6,6 +6,7 @@ Course: IMSECU 2026 - Eurecom
 """
 
 import torch
+import torch.fft
 import torch.nn as nn
 import torch.nn.functional as F
 from transformers import CLIPModel, AutoImageProcessor, AutoModel
@@ -219,7 +220,8 @@ class RegionAlignedFusionNet(nn.Module):
 
     def forward(self,
                 dino_tokens: torch.Tensor, dino_hw: tuple[int, int],
-                clip_tokens: torch.Tensor, clip_hw: tuple[int, int]):
+                clip_tokens: torch.Tensor, clip_hw: tuple[int, int],
+                freq_tokens: torch.Tensor = None):
         """
         dino_tokens: (B, Td, 768) patch tokens only
         clip_tokens: (B, Tc, 768) patch tokens only
@@ -263,9 +265,15 @@ class RegionAlignedFusionNet(nn.Module):
 
         # Spatial modeling
         cls = self.cls_token.expand(B, 1, -1)
-        seq = torch.cat([cls, fused], dim=1)         # (B, 1+P, F)
-        seq = self.spatial_encoder(seq)
+        if freq_tokens is not None:
+            # Reshape freq_tokens from (B, F) to (B, 1, F) so it acts as a token
+            freq_tokens = freq_tokens.unsqueeze(1)
+            # Sequence is now: [CLS Token] + [Frequency Token] + [Spatial Tokens...]
+            seq = torch.cat([cls, freq_tokens, fused], dim=1) 
+        else:
+            seq = torch.cat([cls, fused], dim=1)         # (B, 1+P, F) 
 
+        seq = self.spatial_encoder(seq)
         logits = self.head(self.norm(seq[:, 0, :]))  # (B, 1)
         return logits
     
@@ -296,6 +304,8 @@ class TransFusionNet(nn.Module):
             p.requires_grad = False
         for p in self.dinoDet.parameters():
             p.requires_grad = False
+
+        self.freq_extractor = FrequencyExtractor(out_dim=fusion_dim)
         
         self.fusionNet = RegionAlignedFusionNet(
             dim_dino=dim_dino,
@@ -318,10 +328,65 @@ class TransFusionNet(nn.Module):
         # Get tokens from both backbones
         dino_tokens, dino_hw = self.dinoDet(images, return_tokens=True)
         clip_tokens, clip_hw = self.clipDet(images, return_tokens=True)
-
+        freq_tokens = self.freq_extractor(images)
         # Fuse and classify
-        logits = self.fusionNet(dino_tokens, dino_hw, clip_tokens, clip_hw)
+        logits = self.fusionNet(dino_tokens, dino_hw, clip_tokens, clip_hw, freq_tokens=freq_tokens)
 
         return logits
                 
+      
+class FrequencyExtractor(nn.Module):
+    """
+    Computes the 2D FFT of the image and extracts high/low frequency
+    patterns using a lightweight CNN.
+    """
+    def __init__(self, out_dim=512):
+        super().__init__()
         
+        # A small, lightweight CNN to process the 3-channel frequency spectrum
+        self.net = nn.Sequential(
+            nn.Conv2d(3, 32, kernel_size=7, stride=2, padding=3),
+            nn.BatchNorm2d(32),
+            nn.ReLU(),
+            nn.MaxPool2d(2),
+            
+            nn.Conv2d(32, 64, kernel_size=5, stride=2, padding=2),
+            nn.BatchNorm2d(64),
+            nn.ReLU(),
+            nn.MaxPool2d(2),
+            
+            nn.Conv2d(64, 128, kernel_size=3, stride=2, padding=1),
+            nn.BatchNorm2d(128),
+            nn.ReLU(),
+            
+            # Compress to a 1x1 spatial size
+            nn.AdaptiveAvgPool2d((1, 1)),
+            nn.Flatten(),
+            
+            # Project to match the fusion_dim (e.g., 512)
+            nn.Linear(128, out_dim)
+        )
+
+    def forward(self, x):
+        # x shape: (B, 3, H, W)
+        
+        # 1. Compute 2D Fourier Transform
+        # norm="forward" ensures the values don't explode with large image sizes
+        fft_x = torch.fft.fft2(x, norm="forward")
+        
+        # 2. Shift the zero-frequency (DC) component to the center of the spectrum
+        fft_x_shifted = torch.fft.fftshift(fft_x, dim=(-2, -1))
+        
+        # 3. Extract the magnitude (we discard the phase here, as artifacts show in magnitude)
+        mag = torch.abs(fft_x_shifted)
+        
+        # 4. Take the Logarithm
+        # Natural image energy decays exponentially in high frequencies.
+        # Log scaling makes the high-frequency artifacts visible to the CNN.
+        # We add 1e-8 to prevent log(0) errors.
+        log_mag = torch.log(mag + 1e-8)
+        
+        # 5. Extract features
+        freq_token = self.net(log_mag)  # Output shape: (B, out_dim)
+        
+        return freq_token

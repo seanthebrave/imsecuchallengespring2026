@@ -1,0 +1,53 @@
+{
+  "os":  "Linux-6.6.113+-x86_64-with-glibc2.35",
+  "python":  "CPython 3.12.12",
+  "startedAt":  "2026-02-24T15:25:05.462053Z",
+  "args":  [
+    "--model",
+    "transfusion",
+    "--shards",
+    "0",
+    "--epochs",
+    "10",
+    "--wandb",
+    "--wandb-tags",
+    "transfusion,shard0",
+    "--device",
+    "cuda"
+  ],
+  "program":  "/content/drive/MyDrive/ImSecu/imsecuchallengespring2026/scripts/train_cli.py",
+  "codePath":  "scripts/train_cli.py",
+  "codePathLocal":  "scripts/train_cli.py",
+  "git":  {
+    "remote":  "git@gitlab.eurecom.fr:dipede/imsecuchallengespring2026.git",
+    "commit":  "47c48d575c76505dc0ae188e5513b166270bcd5c"
+  },
+  "email":  "andrea.gaudino02@gmail.com",
+  "root":  "/content/drive/MyDrive/ImSecu/imsecuchallengespring2026",
+  "host":  "4c9d9c244f98",
+  "executable":  "/usr/bin/python3",
+  "cpu_count":  1,
+  "cpu_count_logical":  2,
+  "gpu":  "Tesla T4",
+  "gpu_count":  1,
+  "disk":  {
+    "/":  {
+      "total":  "120942624768",
+      "used":  "44791402496"
+    }
+  },
+  "memory":  {
+    "total":  "13605851136"
+  },
+  "gpu_nvidia":  [
+    {
+      "name":  "Tesla T4",
+      "memoryTotal":  "16106127360",
+      "cudaCores":  2560,
+      "architecture":  "Turing",
+      "uuid":  "GPU-395aff83-9ed4-a7ad-082a-02d54274f440"
+    }
+  ],
+  "cudaVersion":  "13.0",
+  "writerId":  "30iy39prfxlpjw0zgym6qgvul8q2vtjd"
+}
