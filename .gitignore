@@ -16,13 +16,15 @@ __pycache__/
 
 # System
 .DS_Store
-*.log
 
 # Submissions
-submissions/*.csv
+submissions/
 
 # Venvs
 venv
 .venv
 .Venv
 deepVenv
+
+#Wandb
+wandb/
