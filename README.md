@@ -1,58 +1,47 @@
-# NTIRE 2026 - Robust AI-Generated Image Detection
+# NTIRE 2026 — Robust AI-Generated Image Detection
 
 Deep learning solution for detecting AI-generated images with robustness to real-world post-processing transformations (JPEG compression, blur, resize).
 
-Course project for **IMSECU 2026** (Eurecom).
+**Course project for IMSECU 2026 (EURECOM).**
 
 ---
 
 ## Challenge Overview
 
-- **Task**: Binary classification (Real vs. AI-generated images)
-- **Primary Metric**: Robust ROC AUC (images with post-processing)
-- **Secondary Metric**: Clean ROC AUC (original images)
-- **Dataset**: ~277k training images, 10k validation images
+| | |
+|---|---|
+| **Task** | Binary classification — Real vs. AI-generated images |
+| **Primary Metric** | Robust ROC AUC (images with post-processing) |
+| **Secondary Metric** | Clean ROC AUC (original images) |
+| **Training Set** | ~277k images across 6 shards |
+| **Validation Set** | 10k clean images + 2.5k hard variants |
+| **Platform** | [CodaBench Competition #12761](https://www.codabench.org/competitions/12761/) |
 
 ---
 
 ## Approach
 
-### Models implemented
+### Models
 
-This repository currently supports three training targets:
+This repository implements three architectures:
 
-- **CLIPDetector**: CLIP ViT-B/16 backbone with a classifier head (baseline).
-- **DINOv2Detector**: DINOv2 backbone (frozen) with a lightweight classifier head.
-- **TransFusionNet (CLIP + DINOv2 fusion)**: region-aligned token fusion + spatial transformer classifier.
+- **CLIPDetector** — CLIP ViT-B/16 backbone with a linear classifier head (baseline).
+- **DINOv2Detector** — Frozen DINOv2 backbone with a lightweight classifier head.
+- **TransFusionNet** — Region-aligned CLIP + DINOv2 token fusion with spatial transformer classifier (our main model).
 
-### TransFusionNet: region-aligned CLIP+DINOv2 token fusion
+### TransFusionNet Architecture
 
-Instead of combining the final logits of each backbone, the fusion model operates directly on the **patch tokens** from the last hidden states:
+Rather than combining final logits from each backbone, TransFusionNet fuses patch-level representations from both models:
 
-1. **Extract tokens**
-   - Use CLIP and DINOv2 patch tokens (not the backbones’ classifier outputs).
+1. **Token extraction** — Extract patch tokens (not CLS) from CLIP and DINOv2 last hidden states.
+2. **Shared projection** — Two linear layers project both token sets into a common 512-d space (`proj_clip`, `proj_dino`).
+3. **Spatial alignment** — Patch grids differ in resolution (different patch sizes), so tokens are reshaped into `(B, F, H, W)` grids and aligned to a shared `(Ht, Wt)` via bicubic interpolation. This ensures the same spatial index maps to the same image region.
+4. **Per-location stream fusion** — For each location `p`, fuse the pair `[d_tok[p], c_tok[p]]` with multi-head attention over the stream axis (length 2). Intuition (per location):
+   - `new_dino = α * dino + (1-α) * clip`
+   - `new_clip = β * clip + (1-β) * dino`
 
-2. **Project into a shared feature space**
-   - Two linear projectors map both token features into a common dimension:
-     - `proj_dino: dim_dino → 512`
-     - `proj_clip: dim_clip → 512`
-
-3. **Spatial alignment (token grid resizing)**
-   - Patch grids have different resolutions (different patch sizes), so token counts differ.
-   - Tokens are reshaped into `(B, F, H, W)` grids and aligned to a shared `(Ht, Wt)` using **bicubic interpolation**:
-     - This enables “same spatial index == same image region” fusion.
-
-4. **Per-location stream fusion (2-token self-attention)**
-   - For each location `p`, fuse the pair `[d_tok[p], c_tok[p]]` with multi-head attention over the _stream axis_ (length 2).
-   - Intuition (per location):
-     - `new_dino = α * dino + (1-α) * clip`
-     - `new_clip = β * clip + (1-β) * dino`
-   - Then residual + LayerNorm and a mean over the 2 streams produce a single fused token per location.
-
-5. **Spatial modeling + classification**
-   - A learnable `[CLS]` token is prepended to the fused spatial tokens.
-   - A Transformer encoder models global context across locations.
-   - Final prediction comes from the transformed CLS embedding (linear head).
+   Then residual + LayerNorm and a mean over the 2 streams produce a single fused token per location.
+5. **Spatial transformer + classification** — A learnable `[CLS]` token is prepended to the fused tokens. A Transformer encoder models global context, and the final prediction comes from the transformed CLS embedding through a linear head.
 
 ---
 
@@ -60,103 +49,200 @@ Instead of combining the final logits of each backbone, the fusion model operate
 
 ```
 ntire2026-detection/
-├── data/                    # Dataset (not tracked)
-│   ├── train/              # 6 shards (~277k images)
-│   └── val/                # Validation sets
-├── src/                     # Source code
-│   ├── dataset.py          # Data loading & augmentation
-│   ├── models.py           # Model architectures
-│   ├── train.py            # Training pipeline
-│   └── inference.py        # Prediction & submission
-├── notebooks/               # Jupyter notebooks
-├── checkpoints/             # Trained models (not tracked)
-└── submissions/             # Submission files (not tracked)
+├── data/                        # Dataset (not tracked)
+│   ├── train/                   # 6 shards (~277k images)
+│   └── val/                     # Validation sets (clean + hard)
+├── src/                         # Source code
+│   ├── dataset.py               # Data loading & augmentation
+│   ├── models.py                # Model architectures
+│   ├── train.py                 # Training utilities
+│   └── inference.py             # Prediction utilities
+├── scripts/                     # CLI entry points
+│   ├── train_cli.py             # Training script
+│   └── inference_cli.py         # Inference & submission script
+├── notebooks/                   # Early experiments (CLIP-only, single-backbone)
+├── checkpoints/                 # Trained models (not tracked)
+├── submissions/                 # Submission CSVs (not tracked)
+├── requirements.txt
+└── README.md
 ```
+> **Note:** The `notebooks/` folder contains early-stage experiments where we prototyped and trained the CLIP-only baseline. They are kept for reference and reproducibility of the initial approach, but the final training and inference pipeline lives in `scripts/`.
 
----
+### Dataset Download
 
-## Setup
+| Split | Link |
+|---|---|
+| **Training** (6 shards, ~277k images) | [HuggingFace — NTIRE-RobustAIGenDetection-train](https://huggingface.co/datasets/deepfakesMSU/NTIRE-RobustAIGenDetection-train/tree/main) |
+| **Validation** (clean + hard) | [HuggingFace — NTIRE-RobustAIGenDetection-val](https://huggingface.co/datasets/deepfakesMSU/NTIRE-RobustAIGenDetection-val/tree/main) |
 
-### Requirements
+Download and place the data under `data/train/` and `data/val/` respectively.
 
-- Python 3.13+
-- PyTorch 2.9+ with MPS support (Apple Silicon)
-- 24GB RAM minimum
+## Reproducibility Guide
 
-### Installation
+This section walks through the full pipeline to reproduce our results from scratch.
 
+### Step 0 — Environment setup
+
+Create and activate a virtual environment:
+
+**macOS / Linux:**
 ```bash
+python3 -m venv venv
+source venv/bin/activate
 pip install -r requirements.txt
 ```
 
----
+**Windows:**
+```bash
+python -m venv venv
+venv\Scripts\activate
+pip install -r requirements.txt
+```
 
-## Training & Inference
+### Step 1 — Train from scratch
 
-To train a model it is sufficient to launch the `train_cli` script using the following format
+Train TransFusionNet on all 6 shards for N epochs:
 
-```python
+```bash
 python scripts/train_cli.py \
     --model transfusion \
     --shards all \
-    --epochs 6 \
+    --epochs N \
     --batch-size 16 \
-    --data-root "../data/train" \
+    --lr 1e-4 \
+    --data-root "data/train" \
     --wandb \
-    --wandb-tags transfusion,shard0
+    --wandb-tags transfusion,allshards
 ```
 
-Where:
+This produces checkpoints in `checkpoints/transfusion_epoch{1..N}.pth` and `transfusion_best.pth`.
 
-- `data-root`: the root folder for the dataset
-- `model`: the type of model between [clip, dino, transfusion]
-- `shards`: the number of shards (separated with commas)
-- `epochs`: the number of epochs
-- `batch-size`: the batch size
-- `lr`: the learning rate
-- `val-split`: the percentage of validation
-- `save-prefix`: the prefix of the checkpoint
-- `resume`: the path of the checkpoint to resume training
-- `wandb`: boolean to select charting in Weights & Biases
+> **Optional — Weights & Biases:** The `--wandb` flag enables logging to [Weights & Biases](https://wandb.ai/), a platform for tracking training metrics (loss, AUC, learning rate) in real-time with interactive charts. Requires a free account. Remove the flag to train without it.
 
-Similarly, evaluation can be triggered using the command:
+### Step 2 — Resume training
 
-```python
+To continue training from a checkpoint (e.g. extend from epoch 6 to epoch 10):
+
+```bash
+python scripts/train_cli.py \
+    --model transfusion \
+    --resume checkpoints/transfusion_epoch6.pth \
+    --shards all \
+    --epochs 10 \
+    --batch-size 16 \
+    --lr 1e-4 \
+    --data-root "data/train" \
+    --wandb \
+    --wandb-tags transfusion,allshards
+```
+
+> **Note on the learning rate scheduler:** When resuming, the script recreates `CosineAnnealingLR` with `T_max = total_epochs - completed_epochs` (e.g. `T_max=4` when going from epoch 6 to 10). This ensures the learning rate decays properly over the remaining epochs rather than staying at ~0 from the previous cosine cycle.
+
+### Step 3 — Inference
+
+Generate submission CSVs for CodaBench evaluation:
+
+```bash
+# Clean validation set
 python scripts/inference_cli.py \
     --model transfusion \
-    --model-path /path/to/checkpoints/transfusion_best.pth \
-    --images-dir /path/to/val/images_hard \
-    --output-csv /path/to/submissions/codabench_transfusion_medium_epoch10_hard.csv
+    --model-path checkpoints/transfusion_best.pth \
+    --images-dir data/val/official/images \
+    --output-csv submissions/transfusion_clean.csv
+
+# Hard (post-processed) validation set
+python scripts/inference_cli.py \
+    --model transfusion \
+    --model-path checkpoints/transfusion_best.pth \
+    --images-dir data/val/official/val_images_hard \
+    --output-csv submissions/transfusion_hard.csv
 ```
 
-Where:
-To evaluate we must use the following command and specify:
+The script outputs a CodaBench-formatted CSV ready for submission.
 
-- `model`: the model type among clip | dino | transfusion
-- `model-path`: the path to the model's checkpoint
-- `images-dir`: directory containing images (/tmp/deepfake_data/val/images or images_hard)
-- `output-csv`: Output CSV path (image_name,label) -> /home/jovyan/submissions/codabench_transfusion_medium_epoch10.csv
+### Step 4 — Submit to CodaBench
 
-## Hardware
+Package the inference CSVs into a ZIP archive for submission:
+```bash
+cd submissions
+cp codabench_transfusion_clean.csv submission.csv
+cp codabench_transfusion_hard.csv submission_hard.csv
+zip submission.zip submission.csv submission_hard.csv
+```
 
-Developed and trained on:
+Upload `submission.zip` to the [CodaBench competition page](https://www.codabench.org/competitions/12761/).
 
-- **MacBook Pro M4 Pro**
-- 14-core CPU, 20-core GPU
-- 16-core Neural Engine
-- 24GB unified memory
+
+
+### CLI Reference
+
+#### `train_cli.py`
+
+| Flag | Default | Description |
+|---|---|---|
+| `--model` | `dino` | Model: `clip`, `dino`, `transfusion` |
+| `--data-root` | `../data/train` | Path to training data |
+| `--shards` | `all` | Shard selection: `all`, `0`, `0,1,2` |
+| `--epochs` | `N` | Total number of epochs |
+| `--batch-size` | `16` | Batch size |
+| `--lr` | `1e-4` | Learning rate |
+| `--accumulation-steps` | `2` | Gradient accumulation steps |
+| `--val-split` | `0.1` | Validation split ratio |
+| `--weight-decay` | `0.01` | AdamW weight decay |
+| `--resume` | — | Checkpoint path to resume from |
+| `--checkpoint-dir` | `checkpoints` | Output directory for checkpoints |
+| `--save-prefix` | model name | Checkpoint file prefix |
+| `--seed` | `42` | Random seed |
+| `--device` | `auto` | `auto`, `cuda`, `mps`, `cpu` |
+| `--wandb` | off | Enable W&B logging |
+
+#### `inference_cli.py`
+
+| Flag | Default | Description |
+|---|---|---|
+| `--model` | required | Model: `clip`, `dino`, `transfusion` |
+| `--model-path` | required | Path to `.pth` checkpoint |
+| `--images-dir` | required | Directory containing test images |
+| `--output-csv` | required | Output CSV path |
+| `--device` | `auto` | `auto`, `cuda`, `mps`, `cpu` |
 
 ---
 
 ## Results
 
-_To be updated with final metrics_
+### CodaBench Leaderboard (TransFusionNet)
+
+| Clean ROC AUC | Robust ROC AUC | Clean Hard ROC AUC | Robust Hard ROC AUC |
+|:---:|:---:|:---:|:---:|
+| **0.9343** | **0.9149** | **0.8717** | **0.8367** |
+
+### Training Progression
+
+| Epoch | Train Loss | Val AUC |
+|:---:|:---:|:---:|
+| 1 | 0.4379 | 0.9213 |
+| 2 | 0.3873 | 0.9433 |
+| 3 | 0.3612 | 0.9487 |
+| 4 | 0.3383 | 0.9562 |
+| 5 | 0.3200 | 0.9671 |
+| 6 | 0.3071 | 0.9692 |
+| 7 | 0.3034 | 0.9684 |
+| 8 | 0.3013 | 0.9701 |
+| 9 | 0.2980 | 0.9701 |
+| 10 | 0.2969 | **0.9703** |
+
+---
+
+## Hardware
+
+Developed and trained on:
+
+- **MacBook Pro M4 Pro** — 14-core CPU, 20-core GPU, 16-core Neural Engine, 24 GB unified memory
+- ~12 hours per epoch on full dataset (all 6 shards, ~277k images)
 
 ---
 
 ## References
-
-Based on recent SOTA approaches:
 
 - "Raising the Bar of AI-generated Image Detection with CLIP" (CVPR 2024W)
 - "A Bias-Free Training Paradigm for More General AI-generated Image Detection" (CVPR 2025)
@@ -165,7 +251,10 @@ Based on recent SOTA approaches:
 
 ## Authors
 
-**Antonello Di Pede**
-**Dario Gosmar**
-**Andrea Gaudino**
-**Sean Kim**
+### GroupID on Codabench: ImSecuGroup3DipGosGauKim
+
+Antonello Di Pede · Dario Gosmar · Andrea Gaudino · Sean Kim
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
