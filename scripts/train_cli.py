@@ -146,12 +146,7 @@ def train(
             optimizer.load_state_dict(ckpt["optimizer_state_dict"])
             _move_optimizer_state_to_device(optimizer, device)
 
-        if "scheduler_state_dict" in ckpt and ckpt["scheduler_state_dict"] is not None:
-            try:
-                scheduler.load_state_dict(ckpt["scheduler_state_dict"])
-            except Exception:
-                # If the checkpoint was created before scheduler_state_dict existed, ignore.
-                pass
+        
 
         if "history" in ckpt and ckpt["history"] is not None:
             history = ckpt["history"]
@@ -164,6 +159,10 @@ def train(
 
         last_epoch = int(ckpt.get("epoch", -1))  # 0-based epoch stored in checkpoint
         start_epoch = last_epoch + 1
+
+        # Ricreare lo scheduler sulle epoche rimanenti invece di caricare il vecchio state
+        remaining_epochs = epochs - start_epoch
+        scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=remaining_epochs)
 
         if start_epoch >= epochs:
             log(f"Checkpoint epoch={last_epoch} implies start_epoch={start_epoch}, but epochs={epochs}. Nothing to do.")
