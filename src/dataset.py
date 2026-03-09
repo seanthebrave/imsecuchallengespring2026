@@ -118,6 +118,28 @@ def get_transforms():
     
     return train_transform, val_transform
 
+def get_freq_transforms():
+    """
+    Mild augmentations that preserve high-frequency artifacts for the FFT stream.
+    No blur, no downscaling, no heavy compression.
+    """
+    train_freq_transform = A.Compose([
+        A.SmallestMaxSize(max_size=512, interpolation=1),
+        A.RandomCrop(448, 448),
+        A.HorizontalFlip(p=0.5),
+        # Light noise is okay, but NO blur or downscaling!
+        A.GaussNoise(var_limit=(10.0, 50.0), p=0.5),
+        A.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
+        ToTensorV2()
+    ])
+    
+    val_freq_transform = A.Compose([
+        A.SmallestMaxSize(max_size=512, interpolation=1),
+        A.CenterCrop(448, 448),
+        A.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
+        ToTensorV2()
+    ])
+    return train_freq_transform, val_freq_transform
 
 class TransformSubset(Dataset):
     """
@@ -154,3 +176,35 @@ class TransformSubset(Dataset):
         
         label = int(row['label'])
         return image, label
+
+
+class DualTransformSubset(Dataset):
+    """
+    Returns TWO versions of the image: (spatial_image, freq_image)
+    """
+    def __init__(self, base_dataset, indices, spatial_transform, freq_transform):
+        self.base_dataset = base_dataset
+        self.indices = indices
+        self.spatial_transform = spatial_transform
+        self.freq_transform = freq_transform
+    
+    def __len__(self):
+        return len(self.indices)
+    
+    def __getitem__(self, idx):
+        actual_idx = self.indices[idx]
+        row = self.base_dataset.label_df.iloc[actual_idx]
+        img_path = os.path.join(row['shard_path'], 'images', row['image_name'])
+        
+        try:
+            image = np.array(Image.open(img_path).convert('RGB'))
+        except Exception as e:
+            image = np.zeros((504, 504, 3), dtype=np.uint8)
+        
+        # Apply the aggressive transform for CLIP/DINO
+        img_spatial = self.spatial_transform(image=image)['image']
+        # Apply the crisp transform for the FFT Extractor
+        img_freq = self.freq_transform(image=image)['image']
+        
+        label = int(row['label'])
+        return (img_spatial, img_freq), label

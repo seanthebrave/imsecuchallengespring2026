@@ -10,6 +10,7 @@ import torch.fft
 import torch.nn as nn
 import torch.nn.functional as F
 from transformers import CLIPModel, AutoImageProcessor, AutoModel
+import torchvision.models as standard_models
 
 import warnings
 warnings.filterwarnings('ignore')
@@ -220,8 +221,7 @@ class RegionAlignedFusionNet(nn.Module):
 
     def forward(self,
                 dino_tokens: torch.Tensor, dino_hw: tuple[int, int],
-                clip_tokens: torch.Tensor, clip_hw: tuple[int, int],
-                freq_tokens: torch.Tensor = None):
+                clip_tokens: torch.Tensor, clip_hw: tuple[int, int]):
         """
         dino_tokens: (B, Td, 768) patch tokens only
         clip_tokens: (B, Tc, 768) patch tokens only
@@ -265,16 +265,112 @@ class RegionAlignedFusionNet(nn.Module):
 
         # Spatial modeling
         cls = self.cls_token.expand(B, 1, -1)
-        if freq_tokens is not None:
-            # Reshape freq_tokens from (B, F) to (B, 1, F) so it acts as a token
-            freq_tokens = freq_tokens.unsqueeze(1)
-            # Sequence is now: [CLS Token] + [Frequency Token] + [Spatial Tokens...]
-            seq = torch.cat([cls, freq_tokens, fused], dim=1) 
-        else:
-            seq = torch.cat([cls, fused], dim=1)         # (B, 1+P, F) 
-
+        seq = torch.cat([cls, fused], dim=1)         # (B, 1+P, F)
         seq = self.spatial_encoder(seq)
+
         logits = self.head(self.norm(seq[:, 0, :]))  # (B, 1)
+        return logits
+
+class TripleRegionAlignedFusionNet(nn.Module):
+    """
+    Region-aligned fusion of spatial CLIP, spatial DINOv2, AND Frequency tokens.
+    """
+    def __init__(self,
+                 dim_dino=768,
+                 dim_clip=768,
+                 dim_freq=512,  # Added: dimension of your frequency backbone (e.g., ResNet18 outputs 512)
+                 fusion_dim=512,
+                 stream_heads=8,
+                 spatial_heads=8,
+                 spatial_depth=2,
+                 num_classes=1,
+                 target="dino"): 
+        super().__init__()
+        
+        self.target = target
+
+        # 1. The Triple Projection
+        self.proj_dino = nn.Linear(dim_dino, fusion_dim)
+        self.proj_clip = nn.Linear(dim_clip, fusion_dim)
+        self.proj_freq = nn.Linear(dim_freq, fusion_dim) # Added: Translator for frequency tokens
+
+        # 2. Attention and Spatial Layers (These remain mathematically the same!)
+        self.stream_attn = nn.MultiheadAttention(fusion_dim, stream_heads, batch_first=True)
+        self.stream_ln = nn.LayerNorm(fusion_dim)
+
+        enc_layer = nn.TransformerEncoderLayer(
+            d_model=fusion_dim,
+            nhead=spatial_heads,
+            dim_feedforward=fusion_dim * 4,
+            dropout=0.1,
+            activation="gelu",
+            batch_first=True
+        )
+        self.spatial_encoder = nn.TransformerEncoder(enc_layer, num_layers=spatial_depth)
+
+        self.cls_token = nn.Parameter(torch.zeros(1, 1, fusion_dim))
+        self.norm = nn.LayerNorm(fusion_dim)
+        self.head = nn.Linear(fusion_dim, num_classes)
+
+        nn.init.trunc_normal_(self.cls_token, std=0.02)
+
+    def forward(self,
+                dino_tokens: torch.Tensor, dino_hw: tuple[int, int],
+                clip_tokens: torch.Tensor, clip_hw: tuple[int, int],
+                freq_tokens: torch.Tensor, freq_hw: tuple[int, int]): # Added: Frequency inputs
+        
+        B = dino_tokens.shape[0]
+
+        # Project all three to the shared 512-d vocabulary
+        d = self.proj_dino(dino_tokens)
+        c = self.proj_clip(clip_tokens)
+        f = self.proj_freq(freq_tokens) # Added
+
+        # Convert all three to 2D grids
+        d_grid = _tokens_to_grid(d, dino_hw[0], dino_hw[1])
+        c_grid = _tokens_to_grid(c, clip_hw[0], clip_hw[1])
+        f_grid = _tokens_to_grid(f, freq_hw[0], freq_hw[1]) # Added
+
+        # Establish target resolution
+        if self.target == "dino":
+            Ht, Wt = dino_hw
+        elif self.target == "clip":
+            Ht, Wt = clip_hw
+        else:
+            Ht, Wt = freq_hw # Can also target the frequency grid
+
+        # Interpolate grids to match target resolution exactly
+        if dino_hw != (Ht, Wt):
+            d_grid = F.interpolate(d_grid, size=(Ht, Wt), mode="bicubic", align_corners=False)
+        if clip_hw != (Ht, Wt):
+            c_grid = F.interpolate(c_grid, size=(Ht, Wt), mode="bicubic", align_corners=False)
+        if freq_hw != (Ht, Wt):
+            f_grid = F.interpolate(f_grid, size=(Ht, Wt), mode="bicubic", align_corners=False) # Added
+
+        # Back to flat tokens
+        d_tok = _grid_to_tokens(d_grid)  
+        c_tok = _grid_to_tokens(c_grid)  
+        f_tok = _grid_to_tokens(f_grid)  # Added
+        P = d_tok.shape[1] # Number of patches
+
+        # 3. The 3-Way Debate!
+        # Stack them so each location has 3 tokens: [DINO, CLIP, FREQ]
+        streams = torch.stack([d_tok, c_tok, f_tok], dim=2)  # Shape: (B, P, 3, F)
+        x = streams.reshape(B * P, 3, -1)                    # Shape: (B*P, 3, F)
+        
+        # Let the MultiHead attention figure out which of the 3 streams is most important
+        attn_out, _ = self.stream_attn(x, x, x, need_weights=False)
+        x = self.stream_ln(x + attn_out)
+        
+        # Average the 3 streams into a single super-token
+        fused = x.mean(dim=1).reshape(B, P, -1)              # Shape: (B, P, F)
+
+        # Global Spatial modeling (unchanged)
+        cls = self.cls_token.expand(B, 1, -1)
+        seq = torch.cat([cls, fused], dim=1)
+        seq = self.spatial_encoder(seq)
+
+        logits = self.head(self.norm(seq[:, 0, :]))
         return logits
     
 
@@ -305,8 +401,18 @@ class TransFusionNet(nn.Module):
         for p in self.dinoDet.parameters():
             p.requires_grad = False
 
-        self.freq_extractor = FrequencyExtractor(out_dim=fusion_dim)
-        
+        # 1. Add the Extractor
+        self.freq_extractor = FrequencyExtractor()
+
+        # 2. Add a lightweight frequency-specific backbone
+        # ResNet18 is fast, small, and great at picking up texture patterns
+        self.freq_backbone = standard_models.resnet18(pretrained=True)
+
+        # Modify ResNet to output tokens instead of a single classification, 
+        # just like you did with DINO and CLIP!
+        self.freq_backbone = nn.Sequential(*list(self.freq_backbone.children())[:-2])      
+
+
         self.fusionNet = RegionAlignedFusionNet(
             dim_dino=dim_dino,
             dim_clip=dim_clip,
@@ -337,56 +443,125 @@ class TransFusionNet(nn.Module):
       
 class FrequencyExtractor(nn.Module):
     """
-    Computes the 2D FFT of the image and extracts high/low frequency
-    patterns using a lightweight CNN.
+    Translates spatial RGB images into Log-Magnitude Frequency maps
+    to expose hidden generative artifacts.
     """
-    def __init__(self, out_dim=512):
+    def __init__(self, epsilon=1e-8):
         super().__init__()
-        
-        # A small, lightweight CNN to process the 3-channel frequency spectrum
-        self.net = nn.Sequential(
-            nn.Conv2d(3, 32, kernel_size=7, stride=2, padding=3),
-            nn.BatchNorm2d(32),
-            nn.ReLU(),
-            nn.MaxPool2d(2),
-            
-            nn.Conv2d(32, 64, kernel_size=5, stride=2, padding=2),
-            nn.BatchNorm2d(64),
-            nn.ReLU(),
-            nn.MaxPool2d(2),
-            
-            nn.Conv2d(64, 128, kernel_size=3, stride=2, padding=1),
-            nn.BatchNorm2d(128),
-            nn.ReLU(),
-            
-            # Compress to a 1x1 spatial size
-            nn.AdaptiveAvgPool2d((1, 1)),
-            nn.Flatten(),
-            
-            # Project to match the fusion_dim (e.g., 512)
-            nn.Linear(128, out_dim)
-        )
+        self.epsilon = epsilon
 
     def forward(self, x):
-        # x shape: (B, 3, H, W)
+        """
+        Args:
+            x: Tensor of shape (B, C, H, W) containing RGB images.
+        Returns:
+            log_magnitude: Tensor of shape (B, C, H, W) containing frequency maps.
+        """
+        # Step 1: Compute the 2D Fast Fourier Transform
+        # This converts the image from the spatial domain to the frequency domain.
+        fft_x = torch.fft.fft2(x)
         
-        # 1. Compute 2D Fourier Transform
-        # norm="forward" ensures the values don't explode with large image sizes
-        fft_x = torch.fft.fft2(x, norm="forward")
-        
-        # 2. Shift the zero-frequency (DC) component to the center of the spectrum
+        # Step 2: Shift the zero-frequency component to the center of the spectrum
+        # This puts the low frequencies in the middle and high frequencies on the edges,
+        # which makes it much easier for a CNN to learn the patterns.
         fft_x_shifted = torch.fft.fftshift(fft_x, dim=(-2, -1))
         
-        # 3. Extract the magnitude (we discard the phase here, as artifacts show in magnitude)
-        mag = torch.abs(fft_x_shifted)
+        # Step 3: Extract the magnitude (amplitude)
+        # The FFT outputs complex numbers (real + imaginary). We just want the amplitude.
+        magnitude = torch.abs(fft_x_shifted)
         
-        # 4. Take the Logarithm
-        # Natural image energy decays exponentially in high frequencies.
-        # Log scaling makes the high-frequency artifacts visible to the CNN.
-        # We add 1e-8 to prevent log(0) errors.
-        log_mag = torch.log(mag + 1e-8)
+        # Step 4: Apply a Logarithmic transformation
+        # Frequency amplitudes have a massive dynamic range. We use log to compress it:
+        # M = log(|F(x)| + epsilon)
+        log_magnitude = torch.log(magnitude + self.epsilon)
         
-        # 5. Extract features
-        freq_token = self.net(log_mag)  # Output shape: (B, out_dim)
+        return log_magnitude
+    
+
+
+class TransFusionNet_Freq(nn.Module):
+    """
+    3-Stream Network Fusion:
+    Takes spatial images (degraded) and frequency images (crisp).
+    Fuses CLIP + DINOv2 + ResNet18(FFT) at the patch level.
+    """
+
+    def __init__(self,
+                 dim_dino=768,
+                 dim_clip=768,
+                 dim_freq=512,   # ResNet18 outputs 512 feature channels
+                 fusion_dim=512,
+                 num_heads=8,
+                 num_layers=4,
+                 num_classes=1):
+        super().__init__()
         
-        return freq_token
+        # 1. The Spatial Detectives (Frozen)
+        self.clipDet = CLIPDetector(only_features=True)
+        self.dinoDet = DINOv2Detector(only_features=True)
+
+        for p in self.clipDet.parameters():
+            p.requires_grad = False
+        for p in self.dinoDet.parameters():
+            p.requires_grad = False
+            
+        # 2. The Frequency Detective (Trainable)
+        self.freq_extractor = FrequencyExtractor()
+        
+        # Load a pre-trained ResNet18 
+        resnet = standard_models.resnet18(weights=standard_models.ResNet18_Weights.DEFAULT)
+        
+        # We don't want ResNet to output a final classification! 
+        # We strip off the Average Pooling and Fully Connected layers (the last two children)
+        # so it outputs a spatial grid of features instead.
+        self.freq_backbone = nn.Sequential(*list(resnet.children())[:-2])
+        
+        # 3. The 3-Way Fusion Whiteboard
+        self.fusionNet = TripleRegionAlignedFusionNet(
+            dim_dino=dim_dino,
+            dim_clip=dim_clip,
+            dim_freq=dim_freq,
+            fusion_dim=fusion_dim,
+            stream_heads=num_heads,
+            spatial_heads=num_heads,
+            spatial_depth=num_layers,
+            num_classes=num_classes,
+            target="dino"
+        )
+
+    def forward(self, images_spatial, images_freq):
+        """
+        :param images_spatial: (B, 3, 448, 448) degraded images for CLIP/DINO
+        :param images_freq: (B, 3, 448, 448) crisp images for FFT/ResNet
+        """
+        # --- STREAM 1 & 2: SPATIAL ---
+        # Extract the puzzle pieces from CLIP and DINO using the heavily augmented images
+        dino_tokens, dino_hw = self.dinoDet(images_spatial, return_tokens=True)
+        clip_tokens, clip_hw = self.clipDet(images_spatial, return_tokens=True)
+
+        # --- STREAM 3: FREQUENCY ---
+        # Convert crisp images to log-magnitude frequency maps
+        freq_maps = self.freq_extractor(images_freq)
+        
+        # Pass through ResNet. Output shape will be (Batch, Channels, Height, Width)
+        # For a 448x448 input, ResNet18 outputs a grid of (B, 512, 14, 14)
+        freq_features = self.freq_backbone(freq_maps)
+        
+        # The fusion network expects flat "tokens" (B, Num_Patches, Channels). 
+        # We need to reshape the ResNet grid into a list of tokens.
+        B, C, H, W = freq_features.shape
+        freq_hw = (H, W)
+        
+        # Flatten the H and W dimensions into a single sequence, then swap axes
+        # (B, 512, 14, 14) -> (B, 512, 196) -> (B, 196, 512)
+        freq_tokens = freq_features.flatten(2).transpose(1, 2)
+
+        # --- FUSION ---
+        # Pass all three sets of tokens into the 3-way fusion network
+        logits = self.fusionNet(
+            dino_tokens, dino_hw,
+            clip_tokens, clip_hw,
+            freq_tokens, freq_hw
+        )
+
+        return logits

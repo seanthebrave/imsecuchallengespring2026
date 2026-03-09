@@ -17,7 +17,7 @@ from albumentations.pytorch import ToTensorV2
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.append(REPO_ROOT)
 
-from src.models import CLIPDetector, DINOv2Detector, TransFusionNet
+from src.models import CLIPDetector, DINOv2Detector, TransFusionNet, TransFusionNet_Freq
 
 
 class TestDataset(Dataset):
@@ -67,7 +67,9 @@ def build_model(model_type: str):
         return DINOv2Detector()
     if mt == "transfusion":
         return TransFusionNet()
-    raise ValueError("Unknown --model. Choose from: clip | dino | transfusion")
+    if mt == "transfusion_freq":
+        return TransFusionNet_Freq()
+    raise ValueError("Unknown --model. Choose from: clip | dino | transfusion | transfusion_freq")
 
 
 def auto_device(requested: str | None) -> str:
@@ -145,7 +147,12 @@ def main():
     with torch.no_grad():
         for images, img_names in tqdm(dl, desc="Predicting"):
             images = images.to(device)
-            logits = model(images).view(-1)
+            if args.model.lower() in ("transfusion_freq", "freq", "fusion_freq"):
+                # Pass the exact same test image to both the spatial and frequency streams!
+                logits = model(images, images).view(-1)
+            else:
+                # Normal behavior for standard models
+                logits = model(images).view(-1)
             probs = torch.sigmoid(logits).detach().float().cpu().numpy()
 
             for name, p in zip(img_names, probs.tolist()):

@@ -9,8 +9,8 @@ import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
 from tqdm import tqdm
-from src.dataset import NTIRETrainDataset, TransformSubset, get_transforms
-from src.models import CLIPDetector, DINOv2Detector, TransFusionNet, FrequencyExtractor
+from src.dataset import NTIRETrainDataset, TransformSubset, get_freq_transforms, get_transforms, DualTransformSubset
+from src.models import CLIPDetector, DINOv2Detector, TransFusionNet, TransFusionNet_Freq
 
 
 try:
@@ -50,6 +50,9 @@ def build_model(model_name: str):
         return DINOv2Detector()
     if name in ("transfusion", "transfusionnet", "fusion"):
         return TransFusionNet()
+    if name in ("transfusion_freq", "freq", "fusion_freq"):
+        return TransFusionNet_Freq()
+    
     raise ValueError(f"Unknown model '{model_name}'. Choose from: clip, dino, transfusion")
 
 
@@ -60,8 +63,15 @@ def evaluate_auc(model, loader, device, *, wandb_run=None, epoch: int | None = N
     all_labels = []
 
     for images, labels in tqdm(loader, desc="Validation", leave=False):
-        images = images.to(device, non_blocking=False)
-        logits = model(images).squeeze()
+        if isinstance(images, list) or isinstance(images, tuple):
+            img_spatial = images[0].to(device, non_blocking=False)
+            img_freq = images[1].to(device, non_blocking=False)
+            # Pass both to your new model!
+            logits = model(img_spatial, img_freq).squeeze()
+        else:
+            # Normal behavior
+            images = images.to(device, non_blocking=False)
+            logits = model(images).squeeze()
         probs = torch.sigmoid(logits).detach().float().cpu().numpy()
 
         labels_np = labels.detach().cpu().numpy()
@@ -190,10 +200,18 @@ def train(
 
         pbar = tqdm(train_loader, desc=f"Epoch {epoch+1}/{epochs}", leave=False)
         for i, (images, labels) in enumerate(pbar):
-            images = images.to(device, non_blocking=False)
+            
+            if isinstance(images, list) or isinstance(images, tuple):
+                img_spatial = images[0].to(device, non_blocking=False)
+                img_freq = images[1].to(device, non_blocking=False)
+                # Pass both to your new model!
+                logits = model(img_spatial, img_freq).squeeze()
+            else:
+                # Normal behavior
+                images = images.to(device, non_blocking=False)
+                logits = model(images).squeeze()
             labels = labels.float().to(device, non_blocking=False)
 
-            logits = model(images).squeeze()
             loss = criterion(logits, labels) / accumulation_steps
             loss.backward()
 
@@ -435,6 +453,7 @@ def main():
     #--------------------------------
     # Transforms (same pattern as notebook 09: base dataset has no transform)
     train_transform, val_transform = get_transforms()
+    train_freq_tf, val_freq_tf = get_freq_transforms()
 
     base_dataset = NTIRETrainDataset(
         args.data_root,
@@ -450,8 +469,15 @@ def main():
     g = torch.Generator().manual_seed(args.seed)
     train_idx, val_idx = torch.utils.data.random_split(indices, [train_size, val_size], generator=g)
 
-    train_dataset = TransformSubset(base_dataset, train_idx, train_transform)
-    val_dataset = TransformSubset(base_dataset, val_idx, val_transform)
+    # NEW: Switch the dataset logic based on the model name from the CLI
+    if args.model.lower() == "transfusion_freq":
+        print("⚡ Triggering Dual-Stream Dataset for Frequency Model...")
+        train_dataset = DualTransformSubset(base_dataset, train_idx, train_transform, train_freq_tf)
+        val_dataset = DualTransformSubset(base_dataset, val_idx, val_transform, val_freq_tf)
+    else:
+        # Normal behavior for standard models
+        train_dataset = TransformSubset(base_dataset, train_idx, train_transform)
+        val_dataset = TransformSubset(base_dataset, val_idx, val_transform)
 
     print(f"Dataset split: Train={len(train_dataset):,} Val={len(val_dataset):,}")
 
