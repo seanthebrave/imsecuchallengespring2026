@@ -9,8 +9,8 @@ import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
 from tqdm import tqdm
-from src.dataset import NTIRETrainDataset, TransformSubset, get_freq_transforms, get_transforms, DualTransformSubset
-from src.models import CLIPDetector, DINOv2Detector, TransFusionNet, TransFusionNet_Freq
+from src.dataset import NTIRETrainDataset, TransformSubset, get_transforms
+from src.models import Resnet_Freq
 
 
 try:
@@ -37,23 +37,11 @@ def parse_shards(s: str | None):
     return [int(x) for x in s.split(",") if x.strip() != ""]
 
 
-def build_model(model_name: str):
-    """
-    Helper to build model by name. Matches the models implemented in src/models.py
-    Supported: clip, dino, transfusion
-    """
-
-    name = model_name.strip().lower()
-    if name in ("clip", "clipdetector"):
-        return CLIPDetector()
-    if name in ("dino", "dinov2", "dinov2detector"):
-        return DINOv2Detector()
-    if name in ("transfusion", "transfusionnet", "fusion"):
-        return TransFusionNet()
-    if name in ("transfusion_freq", "freq", "fusion_freq"):
-        return TransFusionNet_Freq()
-    
-    raise ValueError(f"Unknown model '{model_name}'. Choose from: clip, dino, transfusion")
+def build_model():
+    try: 
+        return Resnet_Freq()
+    except:
+        raise ValueError(f"Unknown model !")
 
 
 @torch.no_grad()
@@ -63,15 +51,8 @@ def evaluate_auc(model, loader, device, *, wandb_run=None, epoch: int | None = N
     all_labels = []
 
     for images, labels in tqdm(loader, desc="Validation", leave=False):
-        if isinstance(images, list) or isinstance(images, tuple):
-            img_spatial = images[0].to(device, non_blocking=False)
-            img_freq = images[1].to(device, non_blocking=False)
-            # Pass both to your new model!
-            logits = model(img_spatial, img_freq).squeeze()
-        else:
-            # Normal behavior
-            images = images.to(device, non_blocking=False)
-            logits = model(images).squeeze()
+        images = images.to(device, non_blocking=False)
+        logits = model(images).squeeze()
         probs = torch.sigmoid(logits).detach().float().cpu().numpy()
 
         labels_np = labels.detach().cpu().numpy()
@@ -339,15 +320,15 @@ def main():
     parser.add_argument(
         "--model",
         type=str,
-        default="dino",
-        help="Model name: clip | dino | transfusion",
+        default="fft",
+        help="Model name: must be fft",
     )
     parser.add_argument(
         "--shards",
         type=str,
         default="all",
         help="Shard selection: all | 0 | 0,1,2 ...",
-    )
+    )    
     parser.add_argument("--epochs", type=int, default=6)
     parser.add_argument("--batch-size", type=int, default=16)
     parser.add_argument("--lr", type=float, default=1e-4)
@@ -453,7 +434,6 @@ def main():
     #--------------------------------
     # Transforms (same pattern as notebook 09: base dataset has no transform)
     train_transform, val_transform = get_transforms()
-    train_freq_tf, val_freq_tf = get_freq_transforms()
 
     base_dataset = NTIRETrainDataset(
         args.data_root,
@@ -469,15 +449,9 @@ def main():
     g = torch.Generator().manual_seed(args.seed)
     train_idx, val_idx = torch.utils.data.random_split(indices, [train_size, val_size], generator=g)
 
-    # NEW: Switch the dataset logic based on the model name from the CLI
-    if args.model.lower() == "transfusion_freq":
-        print("⚡ Triggering Dual-Stream Dataset for Frequency Model...")
-        train_dataset = DualTransformSubset(base_dataset, train_idx, train_transform, train_freq_tf)
-        val_dataset = DualTransformSubset(base_dataset, val_idx, val_transform, val_freq_tf)
-    else:
-        # Normal behavior for standard models
-        train_dataset = TransformSubset(base_dataset, train_idx, train_transform)
-        val_dataset = TransformSubset(base_dataset, val_idx, val_transform)
+
+    train_dataset = TransformSubset(base_dataset, train_idx, train_transform)
+    val_dataset = TransformSubset(base_dataset, val_idx, val_transform)
 
     print(f"Dataset split: Train={len(train_dataset):,} Val={len(val_dataset):,}")
 
@@ -496,7 +470,7 @@ def main():
         pin_memory=False,
     )
 
-    model = build_model(args.model)
+    model = build_model()
     print(f"Creating model: {type(model).__name__}")
 
     save_prefix = args.save_prefix or args.model.lower()

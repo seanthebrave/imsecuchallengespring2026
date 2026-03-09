@@ -17,7 +17,7 @@ from albumentations.pytorch import ToTensorV2
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.append(REPO_ROOT)
 
-from src.models import CLIPDetector, DINOv2Detector, TransFusionNet, TransFusionNet_Freq
+from src.models import Resnet_Freq
 
 
 class TestDataset(Dataset):
@@ -59,17 +59,11 @@ class TestDataset(Dataset):
         return image, img_name
 
 
-def build_model(model_type: str):
-    mt = model_type.strip().lower()
-    if mt == "clip":
-        return CLIPDetector()
-    if mt == "dino":
-        return DINOv2Detector()
-    if mt == "transfusion":
-        return TransFusionNet()
-    if mt == "transfusion_freq":
-        return TransFusionNet_Freq()
-    raise ValueError("Unknown --model. Choose from: clip | dino | transfusion | transfusion_freq")
+def build_model():
+    try:
+        return Resnet_Freq()
+    except:
+        raise ValueError("Unknown model")
 
 
 def auto_device(requested: str | None) -> str:
@@ -84,7 +78,6 @@ def auto_device(requested: str | None) -> str:
 
 def main():
     parser = argparse.ArgumentParser(description="Inference CLI for NTIRE 2026 AIGC Detection")
-    parser.add_argument("--model", type=str, required=True, help="clip | dino | transfusion")
     parser.add_argument("--model-path", type=str, required=True, help="Path to .pth checkpoint")
     parser.add_argument("--images-dir", type=str, required=True, help="Directory containing images")
     parser.add_argument("--output-csv", type=str, required=True, help="Output CSV path (image_name,label)")
@@ -132,7 +125,7 @@ def main():
     )
 
     # Model
-    model = build_model(args.model)
+    model = build_model()
     ckpt = torch.load(args.model_path, map_location=device, weights_only=False)
     state = ckpt.get("model_state_dict", ckpt)
     model.load_state_dict(state, strict=True)
@@ -147,12 +140,7 @@ def main():
     with torch.no_grad():
         for images, img_names in tqdm(dl, desc="Predicting"):
             images = images.to(device)
-            if args.model.lower() in ("transfusion_freq", "freq", "fusion_freq"):
-                # Pass the exact same test image to both the spatial and frequency streams!
-                logits = model(images, images).view(-1)
-            else:
-                # Normal behavior for standard models
-                logits = model(images).view(-1)
+            logits = model(images).view(-1)
             probs = torch.sigmoid(logits).detach().float().cpu().numpy()
 
             for name, p in zip(img_names, probs.tolist()):

@@ -79,47 +79,6 @@ class NTIRETrainDataset(Dataset):
 
 def get_transforms():
     """
-    Get training and validation transforms
-    
-    Returns:
-        train_transform: Aggressive augmentation for robustness
-        val_transform: Minimal transforms for validation
-    """
-    
-    # Training: simulate real-world degradations
-    train_transform = A.Compose([
-        # Resize smallest side to 512 (preserves aspect ratio)
-        A.SmallestMaxSize(max_size=512, interpolation=1),
-        
-        # Random crop 448 (compatible with both CLIP-16 and DINOv2-14)
-        A.RandomCrop(448, 448),
-        A.HorizontalFlip(p=0.5),
-        
-        # Post-processing simulation (70% probability)
-        A.OneOf([
-            A.ImageCompression(quality_range=(40, 95), p=1.0),
-            A.GaussianBlur(blur_limit=(3, 9), p=1.0),
-            A.Downscale(scale_range=(0.3, 0.7), p=1.0),
-            A.GaussNoise(var_limit=(10.0, 50.0), p=1.0),
-        ], p=0.7),
-        
-        # Normalize and convert to tensor
-        A.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
-        ToTensorV2()
-    ])
-    
-    # Validation: minimal transforms
-    val_transform = A.Compose([
-        A.SmallestMaxSize(max_size=512, interpolation=1),
-        A.CenterCrop(448, 448),
-        A.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
-        ToTensorV2()
-    ])
-    
-    return train_transform, val_transform
-
-def get_freq_transforms():
-    """
     Mild augmentations that preserve high-frequency artifacts for the FFT stream.
     No blur, no downscaling, no heavy compression.
     """
@@ -127,7 +86,7 @@ def get_freq_transforms():
         A.SmallestMaxSize(max_size=512, interpolation=1),
         A.RandomCrop(448, 448),
         A.HorizontalFlip(p=0.5),
-        # Light noise is okay, but NO blur or downscaling!
+        # Light noise is okay, but NO blur nor downscaling!
         A.GaussNoise(var_limit=(10.0, 50.0), p=0.5),
         A.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
         ToTensorV2()
@@ -177,34 +136,3 @@ class TransformSubset(Dataset):
         label = int(row['label'])
         return image, label
 
-
-class DualTransformSubset(Dataset):
-    """
-    Returns TWO versions of the image: (spatial_image, freq_image)
-    """
-    def __init__(self, base_dataset, indices, spatial_transform, freq_transform):
-        self.base_dataset = base_dataset
-        self.indices = indices
-        self.spatial_transform = spatial_transform
-        self.freq_transform = freq_transform
-    
-    def __len__(self):
-        return len(self.indices)
-    
-    def __getitem__(self, idx):
-        actual_idx = self.indices[idx]
-        row = self.base_dataset.label_df.iloc[actual_idx]
-        img_path = os.path.join(row['shard_path'], 'images', row['image_name'])
-        
-        try:
-            image = np.array(Image.open(img_path).convert('RGB'))
-        except Exception as e:
-            image = np.zeros((504, 504, 3), dtype=np.uint8)
-        
-        # Apply the aggressive transform for CLIP/DINO
-        img_spatial = self.spatial_transform(image=image)['image']
-        # Apply the crisp transform for the FFT Extractor
-        img_freq = self.freq_transform(image=image)['image']
-        
-        label = int(row['label'])
-        return (img_spatial, img_freq), label
